@@ -1,0 +1,308 @@
+% Specify the file location
+imageFile = "C:\Users\hp\Desktop\Gosu\flat plate\25\trail_25_2.8\trail_25_2.8\Camera_2_000000.tif"; % Replace with your image file path
+% Specify the directory containing the .tif images
+imageDir = "C:\Users\hp\Desktop\Gosu\flat plate\25\trail_25_2.8\trail_25_2.8"; % Update with the actual directory path
+
+% Read the image
+image = imread(imageFile);
+
+% Display the image
+imshow(image);
+title('Select two points on the image');
+
+
+% Prompt user to select two points
+points = ginput(2);
+
+% Extract coordinates of the selected points
+x1 = points(1, 1);
+y1 = points(1, 2);
+x2 = points(2, 1);
+y2 = points(2, 2);
+
+% Calculate the distance
+% distance = sqrt((x2 - x1)^2 + (y2 - y1)^2);
+distance = y2-y1;
+% Display the result
+disp(['The distance between the selected points is ' num2str(distance) ' pixels.']);
+
+
+% Read the list of image files in the directory
+imageFiles = dir(fullfile(imageDir, '*.tif'));
+
+% Read the first image
+frame = imread(fullfile(imageDir, imageFiles(1).name));
+
+% Select the region of interest (ROI)
+figure;
+imshow(frame);
+title('Select the region of interest (ROI)');
+roi = imrect;
+position = wait(roi);
+
+% Get the coordinates of the ROI
+x = position(1);
+y = position(2);
+width = position(3);
+height = position(4);
+
+
+% Display the selected ROI
+%hold on;
+%rectangle('Position', roiPosition, 'EdgeColor', 'r');
+%hold off;
+
+% Instruct the user to select a point within the ROI
+title('Select a Point Within the ROI');
+
+% Allow the user to select a point within the ROI using impoint
+selectedPoint = impoint;
+pointPosition = wait(selectedPoint); % Wait for point selection to be completed
+
+% Initialize variables
+numFrames = numel(imageFiles);
+timeDuration = 5; % Duration in seconds
+numSamples = 1500; % Number of samples in the duration
+k=23.652;
+w_n=21.13;
+m=0.47313;
+% Calculate the origin point
+xOrigin = pointPosition(1); % Origin x-coordinate at the center of ROI
+yOrigin = pointPosition(2)-y; % Origin y-coordinate at the bottom of ROI
+
+movement = NaN(numSamples, 1);
+time = linspace(0, timeDuration, numSamples)'; % Time is represented by interpolation
+
+% Conversion factor
+conversionFactor = distance; % pixels/cm
+
+% Initialize variables for motion analysis and trajectory calculation
+prevCentroid = [xOrigin, yOrigin]; % Initial centroid
+trajectory = prevCentroid; % Initialize the trajectory with the initial centroid
+
+% Process each frame
+for frameCounter = 1:numFrames
+    % Read frame
+    frame = imread(fullfile(imageDir, imageFiles(frameCounter).name));
+    
+    % Crop the frame based on the ROI
+    roiFrame = imcrop(frame, [x, y, width, height]);
+
+    % Convert the cropped frame to grayscale
+    imgGray = roiFrame;
+
+    % Threshold the image
+    threshold = 30; % Adjust this threshold value if needed
+    imgBinary = imgGray < threshold;
+
+    % Remove small objects and fill holes in the binary image
+    imgBinary = bwareaopen(imgBinary, 50);
+    imgBinary = imfill(imgBinary, 'holes');
+
+    % Find connected components
+    cc = bwconncomp(imgBinary);
+    stats = regionprops(cc, 'Centroid');
+
+    % Check if centroids are detected
+    if ~isempty(stats) && isfield(stats, 'Centroid')
+        % Calculate the vertical distance between each centroid and the origin
+        centroidVerticalDistances = zeros(size(stats));
+        for j = 1:numel(stats)
+            centroidX = stats(j).Centroid(1);
+            centroidY = stats(j).Centroid(2);
+            centroidVerticalDistances(j) = yOrigin - centroidY; % Calculate vertical distance
+        end
+
+        % Find the closest centroid in the vertical direction
+        [~, idx] = min(abs(centroidVerticalDistances));
+        closestCentroid = stats(idx).Centroid;
+
+        % Calculate the vertical movement in millimeters
+        currentMovement = (yOrigin - closestCentroid(2)) / conversionFactor*100; % Convert from cm to mm
+
+        % Interpolate the movement value to match the time scale
+        interpolatedMovement = interp1(linspace(0, timeDuration, numFrames), movement, time(frameCounter), 'linear');
+
+        %% Update the movement value
+        movement(frameCounter) = currentMovement;
+
+        % Update the trajectory with the current centroid
+        currentCentroid = [closestCentroid(1), closestCentroid(2)];
+        trajectory = [trajectory; currentCentroid];
+        
+        % Display the result within the ROI
+        imshow(roiFrame);
+        hold on;
+        
+        % Plot the trajectory
+        plot(trajectory(:, 1), trajectory(:, 2), 'g-', 'LineWidth', 2);
+        
+        % Plot the detection pointer within the ROI
+        plot(currentCentroid(1), currentCentroid(2), 'ro', 'MarkerSize', 10, 'LineWidth', 2);
+        
+        hold off;
+        title(['Processed Frame ', num2str(frameCounter), ', Vertical Movement: ', num2str(currentMovement), ' mm']);
+        drawnow;
+
+        prevCentroid = currentCentroid; % Update previous centroid
+    end
+end
+
+% Plot the movement over time
+
+validIndices = ~isnan(movement);
+
+
+% Calculate the average of vertical movement
+%averageMovement = mean(movement(validIndices));
+
+% Calculate the new data with average subtracted
+%newData = movement - averageMovement;
+newData = movement;
+% Assuming your datatable is named 'datatable'
+y = newData(:, 1); % Extract the values from the first column of the datatable
+
+% Find the indices of the maximum peaks in the y-values
+[peak, peakIndices] = findpeaks(y);
+[peak_1, peakIndices_1] = findpeaks(-y);
+% Get the corresponding y-values for the maximum peaks
+peakY = y(peakIndices);
+peakY_1= y(peakIndices_1);
+
+% 
+if numel(peakY) == numel(peakY_1)
+    %Count the number of peaks
+    numPeaks = numel(peakY);
+    time_cycle= (peakIndices(end,1)-peakIndices(1,1))*0.00333;
+   % Calculate the frequency
+    frequency = (numPeaks-1)/ time_cycle;
+   % average of peaks
+    peakavg= (mean(peakY_1)+mean(peakY));
+elseif numel(peakY) > numel(peakY_1)
+    %Count the number of peaks
+    numPeaks = numel(peakY)-1;
+    time_cycle= (peakIndices(end-1,1)-peakIndices(1,1))*0.00333;
+   % Calculate the frequency
+    frequency = (numPeaks-1)/ time_cycle;
+  %  delte the last peak from larger list;
+    peakY(end)=[];
+    peakIndices(end)=[];
+   % average of peaks
+    peakavg= (mean(peakY_1)+mean(peakY));
+else
+    %Count the number of peaks
+    numPeaks = numel(peakY);
+    time_cycle= (peakIndices(end,1)-peakIndices(1,1))*0.00333;
+    %Calculate the frequency
+    frequency = (numPeaks-1)/ time_cycle;
+    %delte the last peak from larger list;
+    peakY_1(end)=[];
+    peakIndices_1(end)=[];
+    %average of peaks
+    peakavg= (mean(peakY_1)+mean(peakY));
+end
+
+% Calculate the new data with average subtracted
+%NewData = movement - peakavg;
+NewData = newData(peakIndices(1):end);
+peakIndices= peakIndices-peakIndices(1);
+peakIndices_1=peakIndices_1-peakIndices(1);
+ny = NewData(:, 1);
+% Plot the graph with the maximum peaks
+validIndices = ~isnan(ny);
+figure;
+plot(ny); % Plot the original graph
+hold on;
+plot(peakIndices, peakY, 'ro'); % Plot the maximum peaks as red circles
+plot(peakIndices_1,peakY_1, 'ro')
+hold off;
+
+Amplitude = mean(peakY);
+disp('Amplitude:')
+disp(Amplitude)
+disp('frequency:')
+disp(frequency)
+time_period=2*pi*frequency;
+% Create a new table with mean-subtracted data
+dataTable2 = table(time(validIndices), ny(validIndices), 'VariableNames', {'Time (s)', 'Vertical Movement (mm, Average Subtracted)'});
+
+
+% Calculate the initial guess for the Fourier curve coefficients
+initialGuess = [range(ny(validIndices))/2, mean(ny(validIndices)), 2*pi*frequency, 0]; % Initial guess for the coefficients
+
+% Fit the data to a Fourier curve
+fitType = fittype(@(a, b, w, phi, x) a * sin(w * x + phi) + b, 'independent', 'x', 'dependent', 'y');
+fitOptions = fitoptions('Method', 'NonlinearLeastSquares', 'StartPoint', initialGuess);
+[fourierFit, gof] = fit(time(validIndices), ny(validIndices), fitType, fitOptions);
+
+% Get the coefficients and equation of the fitted Fourier curve
+coefficients = coeffvalues(fourierFit);
+a = coefficients(1);
+b = coefficients(2);
+w = coefficients(3);
+phi = coefficients(4);
+equation = ['y = ', num2str(a), ' * sin(', num2str(w), ' * t + ', num2str(phi), ') + ', num2str(b)];
+
+% Plot the fitted curve
+figure;
+plot(time(validIndices), ny(validIndices), 'b.'); % Plot the original data points
+hold on;
+plot(fourierFit, 'r'); % Plot the fitted curve
+xlabel('Time (s)');
+ylabel('Vertical Movement (mm)');
+title('Vertical Movement of the Black Pointer over Time (Fourier Fit, Average Subtracted)');
+legend('Original Data', 'Fourier Fit', 'Location', 'best');
+hold off;
+
+% Calculate the velocity equation by differentiating the fitted equation
+
+velocityEquation = ['v = ', num2str(a * w), ' * cos(', num2str(w), ' * t + ', num2str(phi), ')']; % Velocity equation
+
+% Differentiate the fitted equation to get the velocity function
+velocityFunction = @(x) a .* w .* cos(w * time + phi);
+
+% Plot the velocity-time graph
+%figure;
+%plot(time(validIndices), velocityFunction(time(validIndices)));
+%xlabel('Time (s)');
+%ylabel('Velocity (mm/s)');
+%title('Velocity of the Black Pointer over Time');
+
+% Display the equations
+disp('Fitted Equation:');
+disp(equation);
+disp('Velocity Equation:');
+disp(velocityEquation);
+
+
+% %finding Force F0
+F_0 = a*k*sqrt(1-(w/w_n)^2);
+F= F_0*sin(w*time);
+disp(F_0);
+% %Force Equation
+% %Fequation = ['F = ', num2str(F_0), ' * sin(', num2str(w), ' * t + ', num2str(phi), ') '];
+V= a*w*cos(w*time+phi);
+F_n=F.*V;
+% % Perform numerical integration using the trapezoidal rule
+% P= abs(0.2 * trapz(time, F_n) * (10^-6));
+% disp(P);
+% 
+% P_mf=0.5*m*(V.*V);
+% P_m= abs(0.2 * trapz(time, P_mf) * (10^-6));
+% disp(P_m);
+
+% new power
+t= linspace(0, (time_period/2), 180);
+F= F_0* sin(w*t);
+phi=0.01;
+V=a*w* cos((w*t)-phi); 
+F_n=F.*V;
+% Perform numerical integration using the trapezoidal rule
+P=  trapz(t, F_n) ;
+
+disp(P);
+figure;
+plot (F);
+hold on;
+plot (V);
+hold off;
